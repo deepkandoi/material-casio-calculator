@@ -3,8 +3,8 @@
   'use strict';
 
   /* ---------- build stamp ---------- */
-  var VERSION = '1.0.2';
-  var BUILT_AT = '02 Dec 2026, 12:05 IST';
+  var VERSION = '1.1.0';
+  var BUILT_AT = '02 Dec 2026, 12:40 IST';
   var STAMP = 'v' + VERSION + ' · built ' + BUILT_AT;
 
   /* ---------- tiny helpers ---------- */
@@ -67,7 +67,8 @@
   var DEFAULTS = {
     saved: [],
     recent: [],
-    settings: { haptics: true, autoCopy: false, torch: false }
+    last: { vpa: '', mobile: '', amount: '' },
+    settings: { haptics: true, autoCopy: true, autofill: true, torch: false }
   };
   var KEY = 'offlineUpi.v1';
 
@@ -80,10 +81,15 @@
         this.data = {
           saved: Array.isArray(parsed.saved) ? parsed.saved : [],
           recent: Array.isArray(parsed.recent) ? parsed.recent : [],
+          last: Object.assign({}, DEFAULTS.last, parsed.last || {}),
           settings: Object.assign({}, DEFAULTS.settings, parsed.settings || {})
         };
       } catch (e) {
-        this.data = { saved: [], recent: [], settings: Object.assign({}, DEFAULTS.settings) };
+        this.data = {
+          saved: [], recent: [],
+          last: Object.assign({}, DEFAULTS.last),
+          settings: Object.assign({}, DEFAULTS.settings)
+        };
       }
       return this.data;
     },
@@ -102,8 +108,36 @@
   };
   store.load();
 
+  /* ---------- normalising (the "not valid" fixes) ---------- */
+  // UPI IDs arrive with spaces, capitals, or pasted as a upi:// link.
+  function normalizeVpa(v) {
+    var s = String(v == null ? '' : v);
+    var m = s.match(/[?&]pa=([^&]+)/i);
+    if (/upi:\/\//i.test(s) && m) s = decodeURIComponent(m[1]);
+    return s
+      .replace(/[\s\u200b-\u200d\ufeff]/g, '')
+      .replace(/^upi:\/\//i, '')
+      .toLowerCase();
+  }
+  // Numbers arrive as +91 98765 43210, 098765 43210, or with dashes.
+  function normalizeMobile(v) {
+    var d = String(v == null ? '' : v).replace(/\D/g, '');
+    if (d.length > 10) d = d.slice(-10);
+    return d;
+  }
+  function normalizeName(v) {
+    return String(v == null ? '' : v)
+      .replace(/[\u0000-\u001f\u007f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 32);
+  }
+
+  var VPA_RE = /^[a-z0-9][a-z0-9._\-]{0,63}@[a-z][a-z0-9.\-]{1,63}$/;
+  var MOB_RE = /^[6-9]\d{9}$/;
+  var IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+
   /* ---------- USSD ---------- */
-  // NUUP spec: *99*1*1*MOBILE*AMOUNT*REMARKS#  /  *99*1*3*VPA*AMOUNT*REMARKS#  /  *99*3#  /  *99*1*5#
   function ussd(parts) { return '*' + parts.join('*') + '#'; }
 
   function cleanRemark(v) {
@@ -127,9 +161,6 @@
   }
 
   /* ---------- validation ---------- */
-  var VPA_RE = /^[a-zA-Z0-9.\-_]{2,64}@[a-zA-Z]{2,32}$/;
-  var MOB_RE = /^[6-9]\d{9}$/;
-
   function setError(input, msg) {
     var field = input.closest('.field');
     var err = field && $('[data-error-for="' + input.id + '"]', field);
@@ -151,15 +182,25 @@
   function validateAmount(input) {
     var v = parseAmount(input);
     var n = parseFloat(v);
-    if (!v || isNaN(n) || n <= 0) return setError(input, 'Enter an amount above ₹0'), false;
-    if (n > 5000) return setError(input, '*99# allows ₹5,000 per transaction. Use your bank app above this.'), false;
-    return clearError(input), true;
+    if (!v || isNaN(n) || n <= 0) { setError(input, 'Enter an amount above ₹0'); return false; }
+    if (n > 5000) { setError(input, '*99# allows ₹5,000 per transaction. Use your bank app above this.'); return false; }
+    clearError(input);
+    return true;
+  }
+
+  function amountText(input) {
+    var n = parseFloat(input.value);
+    return n.toFixed(n % 1 === 0 ? 0 : 2);
   }
 
   /* ---------- router ---------- */
-  var SCREENS = ['home', 'scan', 'vpa', 'mobile', 'account', 'balance', 'saved', 'settings'];
+  var SCREENS = ['home', 'scan', 'vpa', 'mobile', 'account', 'balance', 'saved', 'settings', 'help'];
   var TABS = ['home', 'saved', 'settings'];
   var current = 'home';
+
+  function urlFor(name) {
+    return name === 'home' ? location.pathname + location.search : '#' + name;
+  }
 
   function show(name) {
     if (SCREENS.indexOf(name) === -1) name = 'home';
@@ -170,20 +211,14 @@
     $$('.tab').forEach(function (t) { t.classList.toggle('active', t.dataset.go === name); });
     if (name !== 'scan') stopCamera();
     window.scrollTo(0, 0);
-  }
-
-  function urlFor(name) {
-    // home keeps the bare path so the address bar stays short
-    return name === 'home' ? location.pathname + location.search : '#' + name;
+    if (name === 'vpa') autofillVpa();
+    if (name === 'mobile') autofillMobile();
   }
 
   function go(name, opts) {
     opts = opts || {};
-    if (opts.replace) {
-      history.replaceState({ screen: name }, '', urlFor(name));
-    } else {
-      history.pushState({ screen: name }, '', urlFor(name));
-    }
+    if (opts.replace) history.replaceState({ screen: name }, '', urlFor(name));
+    else history.pushState({ screen: name }, '', urlFor(name));
     show(name);
     if (typeof opts.after === 'function') opts.after();
   }
@@ -197,6 +232,73 @@
     show((e.state && e.state.screen) || (location.hash || '#home').slice(1));
   });
 
+  /* ---------- auto-fill ---------- */
+  function autofillVpa() {
+    if (!store.get('settings').autofill) return;
+    var last = store.get('last');
+    var vpaInput = $('#vpaInput');
+    var amtInput = $('#vpaAmount');
+    if (!vpaInput.value && last.vpa) {
+      vpaInput.value = last.vpa;
+      if (!amtInput.value && last.amount) amtInput.value = last.amount;
+      refreshVpaHead();
+    }
+  }
+  function autofillMobile() {
+    if (!store.get('settings').autofill) return;
+    var last = store.get('last');
+    var mobInput = $('#mobInput');
+    var amtInput = $('#mobAmount');
+    if (!mobInput.value && last.mobile) {
+      mobInput.value = last.mobile;
+      if (!amtInput.value && last.amount) amtInput.value = last.amount;
+      refreshMobHead();
+    }
+  }
+  function remember(part) {
+    var last = store.get('last');
+    store.set('last', Object.assign({}, last, part));
+  }
+
+  /* ---------- payee headers (big name + UPI ID) ---------- */
+  function findSavedVpa(vpa) {
+    return store.get('saved').find(function (x) { return x.type === 'vpa' && x.vpa === vpa; });
+  }
+  function findSavedMobile(mob) {
+    return store.get('saved').find(function (x) { return x.type === 'mobile' && x.mobile === mob; });
+  }
+  function labelOf(p) {
+    if (!p || !p.label) return '';
+    var handle = p.type === 'vpa' ? p.vpa : '+91 ' + p.mobile;
+    return p.label === handle ? '' : p.label;
+  }
+
+  function refreshVpaHead(name) {
+    var head = $('#vpaPayee');
+    var vpa = normalizeVpa($('#vpaInput').value);
+    if (!vpa) { head.hidden = true; return; }
+    var saved = findSavedVpa(vpa);
+    var shownName = normalizeName(name || labelOf(saved) || (saved && saved.label !== vpa ? saved.label : ''));
+    head.hidden = false;
+    var nameEl = $('#vpaPayeeName');
+    if (shownName && shownName !== vpa) { nameEl.hidden = false; nameEl.textContent = shownName; }
+    else nameEl.hidden = true;
+    $('#vpaPayeeVpa').textContent = vpa;
+  }
+
+  function refreshMobHead(name) {
+    var head = $('#mobPayee');
+    var mob = normalizeMobile($('#mobInput').value);
+    if (mob.length < 10) { head.hidden = true; return; }
+    var saved = findSavedMobile(mob);
+    var shownName = normalizeName(name || labelOf(saved));
+    head.hidden = false;
+    var nameEl = $('#mobPayeeName');
+    if (shownName) { nameEl.hidden = false; nameEl.textContent = shownName; }
+    else nameEl.hidden = true;
+    $('#mobPayeeNum').textContent = '+91 ' + mob;
+  }
+
   /* ---------- saved payees ---------- */
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
@@ -206,7 +308,7 @@
       return p.type === 'vpa' ? x.type === 'vpa' && x.vpa === p.vpa
         : x.type === 'mobile' && x.mobile === p.mobile;
     });
-    if (dup) { dup.label = p.label || dup.label; }
+    if (dup) { if (p.label) dup.label = p.label; }
     else d.unshift(Object.assign({ id: uid(), ts: Date.now() }, p));
     store.set('saved', d.slice(0, 60));
     renderSaved();
@@ -295,8 +397,11 @@
       var action = act.dataset.act;
       if (action === 'open') {
         var p = store.get('saved').find(function (x) { return x.id === id; });
-        if (p && p.type === 'vpa') { go('vpa', { after: function () { $('#vpaInput').value = p.vpa; } }); }
-        else if (p && p.type === 'mobile') { go('mobile', { after: function () { $('#mobInput').value = p.mobile; } }); }
+        if (p && p.type === 'vpa') {
+          go('vpa', { after: function () { $('#vpaInput').value = p.vpa; refreshVpaHead(labelOf(p)); } });
+        } else if (p && p.type === 'mobile') {
+          go('mobile', { after: function () { $('#mobInput').value = p.mobile; refreshMobHead(labelOf(p)); } });
+        }
       } else if (action === 'del') {
         if (confirm('Remove this payee?')) { removePayee(id); toast('Removed'); }
       } else if (action === 'copyrecent') {
@@ -325,25 +430,34 @@
     e.preventDefault();
     var vpaInput = $('#vpaInput');
     var amtInput = $('#vpaAmount');
-    var vpa = vpaInput.value.trim().replace(/\s/g, '');
+    var vpa = normalizeVpa(vpaInput.value);
+    vpaInput.value = vpa;
     var ok = true;
-    if (!VPA_RE.test(vpa)) { ok = setError(vpaInput, 'Enter a valid UPI ID, like name@okhdfcbank') && ok; }
+
+    if (!vpa) { ok = setError(vpaInput, 'Enter the payee UPI ID, like name@okhdfcbank') && false; }
+    else if (vpa.indexOf('@') === -1) { ok = setError(vpaInput, 'A UPI ID needs an @ — for example name@okhdfcbank') && false; }
+    else if (!VPA_RE.test(vpa)) { ok = setError(vpaInput, 'That UPI ID looks incomplete. Check the part after @, e.g. @okhdfcbank, @ybl, @paytm') && false; }
     else clearError(vpaInput);
+
     ok = validateAmount(amtInput) && ok;
     if (!ok) { haptic([12, 60, 12]); return; }
 
-    var amount = parseFloat(amtInput.value).toFixed(parseFloat(amtInput.value) % 1 === 0 ? 0 : 2);
+    var amount = amountText(amtInput);
     var remark = $('#vpaRemark').value;
     var code = vpaCode(vpa, amount, remark);
+    var saved = findSavedVpa(vpa);
+    var payeeName = normalizeName(labelOf(saved));
 
     $('#vpaResult').innerHTML = codeCard({
       head: 'Ready to dial',
       code: code,
-      meta: 'Paying <b>₹' + esc(amount) + '</b> to <b>' + esc(vpa) + '</b>'
+      meta: (payeeName ? '<b>' + esc(payeeName) + '</b><br>' : '') +
+            'Paying <b>₹' + esc(amount) + '</b> to <b>' + esc(vpa) + '</b>'
     });
-    addRecent({ label: vpa, code: code, screen: 'vpa' });
-    if ($('#vpaSave').checked) { savePayee({ type: 'vpa', vpa: vpa, label: vpa }); toast('Saved to payees'); }
-    if (store.get('settings').autoCopy) copyText(code).catch(function () {});
+    addRecent({ label: payeeName || vpa, code: code, screen: 'vpa' });
+    remember({ vpa: vpa, amount: amount });
+    if ($('#vpaSave').checked) { savePayee({ type: 'vpa', vpa: vpa, label: payeeName || vpa }); toast('Saved to payees'); }
+    if (store.get('settings').autoCopy) copyText(code).then(function () { toast('Code copied — dial to pay'); }).catch(function () {});
     $('#vpaResult').scrollIntoView({ behavior: 'smooth', block: 'center' });
     haptic(14);
   });
@@ -352,36 +466,70 @@
     e.preventDefault();
     var mobInput = $('#mobInput');
     var amtInput = $('#mobAmount');
-    var mob = mobInput.value.replace(/\D/g, '').slice(-10);
+    var mob = normalizeMobile(mobInput.value);
+    mobInput.value = mob;
     var ok = true;
-    if (!MOB_RE.test(mob)) { ok = setError(mobInput, 'Enter a 10-digit mobile number starting 6–9') && ok; }
+
+    if (!mob) { ok = setError(mobInput, 'Enter the beneficiary mobile number') && false; }
+    else if (mob.length !== 10) { ok = setError(mobInput, 'That is ' + mob.length + ' digits — a mobile number has 10. +91 is already handled.') && false; }
+    else if (!MOB_RE.test(mob)) { ok = setError(mobInput, 'Indian mobile numbers start with 6, 7, 8 or 9') && false; }
     else clearError(mobInput);
+
     ok = validateAmount(amtInput) && ok;
     if (!ok) { haptic([12, 60, 12]); return; }
 
-    var amount = parseFloat(amtInput.value).toFixed(parseFloat(amtInput.value) % 1 === 0 ? 0 : 2);
+    var amount = amountText(amtInput);
     var code = mobileCode(mob, amount, $('#mobRemark').value);
+    var saved = findSavedMobile(mob);
+    var payeeName = normalizeName(labelOf(saved));
 
     $('#mobResult').innerHTML = codeCard({
       head: 'Ready to dial',
       code: code,
-      meta: 'Paying <b>₹' + esc(amount) + '</b> to <b>+91 ' + esc(mob) + '</b>'
+      meta: (payeeName ? '<b>' + esc(payeeName) + '</b><br>' : '') +
+            'Paying <b>₹' + esc(amount) + '</b> to <b>+91 ' + esc(mob) + '</b>'
     });
-    addRecent({ label: '+91 ' + mob, code: code, screen: 'mobile' });
-    if ($('#mobSave').checked) { savePayee({ type: 'mobile', mobile: mob, label: '+91 ' + mob }); toast('Saved to payees'); }
-    if (store.get('settings').autoCopy) copyText(code).catch(function () {});
+    addRecent({ label: payeeName || '+91 ' + mob, code: code, screen: 'mobile' });
+    remember({ mobile: mob, amount: amount });
+    if ($('#mobSave').checked) { savePayee({ type: 'mobile', mobile: mob, label: payeeName || '+91 ' + mob }); toast('Saved to payees'); }
+    if (store.get('settings').autoCopy) copyText(code).then(function () { toast('Code copied — dial to pay'); }).catch(function () {});
     $('#mobResult').scrollIntoView({ behavior: 'smooth', block: 'center' });
     haptic(14);
   });
 
-  // live input hygiene
-  $('#vpaAmount').addEventListener('input', function () { parseAmount(this); clearError(this); });
-  $('#mobAmount').addEventListener('input', function () { parseAmount(this); clearError(this); });
-  $('#mobInput').addEventListener('input', function () {
-    this.value = this.value.replace(/\D/g, '').slice(0, 10);
+  // live input hygiene + payee head
+  $('#vpaInput').addEventListener('input', function () {
     clearError(this);
+    refreshVpaHead();
   });
-  $('#vpaInput').addEventListener('input', function () { clearError(this); });
+  $('#vpaInput').addEventListener('blur', function () {
+    this.value = normalizeVpa(this.value);
+    refreshVpaHead();
+  });
+  // pasting a upi:// link or a messy ID fills the form instead of failing
+  $('#vpaInput').addEventListener('paste', function (ev) {
+    var text = (ev.clipboardData || window.clipboardData);
+    if (!text) return;
+    var raw = text.getData('text');
+    if (!/upi:\/\//i.test(raw)) return;
+    ev.preventDefault();
+    var pay = parseUpi(raw);
+    if (pay) {
+      $('#vpaInput').value = pay.vpa;
+      if (pay.amount) $('#vpaAmount').value = pay.amount;
+      if (pay.note) $('#vpaRemark').value = pay.note.replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
+      refreshVpaHead(pay.name);
+      toast('UPI details filled');
+    }
+  });
+
+  $('#mobInput').addEventListener('input', function () {
+    this.value = normalizeMobile(this.value);
+    clearError(this);
+    refreshMobHead();
+  });
+  $('#mobAmount').addEventListener('input', function () { parseAmount(this); clearError(this); });
+  $('#vpaAmount').addEventListener('input', function () { parseAmount(this); clearError(this); });
   $('#ifscInput').addEventListener('input', function () {
     this.value = this.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11);
     clearError(this);
@@ -398,9 +546,9 @@
     var ifsc = $('#ifscInput');
     var acct = $('#acctInput');
     var ok = true;
-    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc.value)) { ok = setError(ifsc, 'IFSC is 11 characters, like HDFC0001234') && ok; }
+    if (!IFSC_RE.test(ifsc.value)) { ok = setError(ifsc, 'IFSC is 11 characters, like HDFC0001234') && false; }
     else clearError(ifsc);
-    if (!/^\d{6,18}$/.test(acct.value)) { ok = setError(acct, 'Enter a 6–18 digit account number') && ok; }
+    if (!/^\d{6,18}$/.test(acct.value)) { ok = setError(acct, 'Enter a 6–18 digit account number') && false; }
     else clearError(acct);
     if (!ok) { haptic([12, 60, 12]); return; }
     copyText(ifsc.value + ' ' + acct.value).catch(function () {});
@@ -428,6 +576,7 @@
     $('#addValue').value = '';
     $('#addLabel').value = '';
     clearError($('#addValue'));
+    clearError($('#addLabel'));
   });
   var addType = 'vpa';
   $$('#addType .seg-btn').forEach(function (b) {
@@ -442,20 +591,31 @@
   });
   $('#addSave').addEventListener('click', function () {
     var valInput = $('#addValue');
-    var val = valInput.value.trim().replace(/\s/g, '');
-    var label = $('#addLabel').value.trim();
+    var label = normalizeName($('#addLabel').value);
+    var ok = true;
+
     if (addType === 'vpa') {
-      if (!VPA_RE.test(val)) { setError(valInput, 'Enter a valid UPI ID, like name@okhdfcbank'); return; }
-      clearError(valInput);
-      savePayee({ type: 'vpa', vpa: val, label: label || val });
+      var vpa = normalizeVpa(valInput.value);
+      valInput.value = vpa;
+      if (!vpa) { ok = setError(valInput, 'Enter the payee UPI ID') && false; }
+      else if (!VPA_RE.test(vpa)) { ok = setError(valInput, 'That UPI ID looks incomplete. Check the part after @, e.g. @okhdfcbank, @ybl, @paytm') && false; }
+      else clearError(valInput);
+      if (!ok) return;
+      savePayee({ type: 'vpa', vpa: vpa, label: label || vpa });
     } else {
-      if (!MOB_RE.test(val)) { setError(valInput, 'Enter a 10-digit mobile number starting 6–9'); return; }
-      clearError(valInput);
-      savePayee({ type: 'mobile', mobile: val, label: label || '+91 ' + val });
+      var mob = normalizeMobile(valInput.value);
+      valInput.value = mob;
+      if (!mob) { ok = setError(valInput, 'Enter the payee mobile number') && false; }
+      else if (mob.length !== 10) { ok = setError(valInput, 'That is ' + mob.length + ' digits — a mobile number has 10') && false; }
+      else if (!MOB_RE.test(mob)) { ok = setError(valInput, 'Indian mobile numbers start with 6, 7, 8 or 9') && false; }
+      else clearError(valInput);
+      if (!ok) return;
+      savePayee({ type: 'mobile', mobile: mob, label: label || '+91 ' + mob });
     }
     $('#addCard').hidden = true;
     valInput.value = '';
     $('#addLabel').value = '';
+    haptic(14);
     toast('Payee saved');
   });
 
@@ -468,26 +628,37 @@
   /* ---------- settings ---------- */
   function bindToggle(id, key) {
     var el = $('#' + id);
+    if (!el) return;
     el.checked = !!store.get('settings')[key];
     el.addEventListener('change', function () {
       var s = store.get('settings');
       s[key] = el.checked;
       store.set('settings', s);
       haptic(8);
+      if (key === 'autofill' && el.checked) {
+        if (current === 'vpa') autofillVpa();
+        if (current === 'mobile') autofillMobile();
+      }
     });
   }
-  bindToggle('setHaptics', 'haptics');
-  bindToggle('setAutoCopy', 'autoCopy');
-  bindToggle('setTorch', 'torch');
+  function bindAllToggles() {
+    bindToggle('setHaptics', 'haptics');
+    bindToggle('setAutoCopy', 'autoCopy');
+    bindToggle('setAutofill', 'autofill');
+    bindToggle('setTorch', 'torch');
+  }
+  bindAllToggles();
+
+  $('#helpRow').addEventListener('click', function () { go('help'); });
 
   $('#clearAll').addEventListener('click', function () {
     if (!confirm('Delete all saved payees, recents and settings on this device?')) return;
     try { localStorage.removeItem(KEY); } catch (e) {}
     store.load();
     renderSaved(); renderRecent();
-    bindToggle('setHaptics', 'haptics');
-    bindToggle('setAutoCopy', 'autoCopy');
-    bindToggle('setTorch', 'torch');
+    bindAllToggles();
+    $('#vpaPayee').hidden = true;
+    $('#mobPayee').hidden = true;
     toast('All data cleared');
   });
 
@@ -498,17 +669,13 @@
       text: 'Pay by *99# with no internet. Scan a UPI QR and dial the code.',
       url: location.href.split('#')[0]
     };
-    if (navigator.share) {
-      navigator.share(data).catch(function () {});
-    } else {
-      copyWithToast(data.url, 'Link copied');
-    }
+    if (navigator.share) navigator.share(data).catch(function () {});
+    else copyWithToast(data.url, 'Link copied');
   });
 
   var deferredPrompt = null;
   var IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
-  var IS_STANDALONE = window.matchMedia('(display-mode: standalone)').matches ||
-    navigator.standalone === true;
+  var IS_STANDALONE = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
   function showInstallUI() {
     if (IS_STANDALONE) return;
@@ -532,11 +699,8 @@
       deferredPrompt.userChoice.then(function () { deferredPrompt = null; }).catch(function () {});
       return;
     }
-    if (/iPhone|iPad|iPod/i.test(navigator.userAgent)) {
-      toast('Tap Share, then “Add to Home Screen”');
-    } else {
-      toast('Use your browser menu → “Add to Home screen”');
-    }
+    if (IS_IOS) toast('Tap Share, then “Add to Home Screen”');
+    else toast('Use your browser menu → “Add to Home screen”');
   }
   $('#installTop').addEventListener('click', doInstall);
   $('#installRow').addEventListener('click', doInstall);
@@ -560,16 +724,15 @@
       var pa = (q.get('pa') || q.get('vpa') || '').trim();
       if (pa) {
         return {
-          vpa: pa,
-          name: (q.get('pn') || '').trim(),
+          vpa: normalizeVpa(pa),
+          name: normalizeName(q.get('pn') || ''),
           amount: (q.get('am') || '').trim(),
           note: (q.get('tn') || '').trim()
         };
       }
       return null;
     }
-    // a bare UPI ID printed as text inside a QR
-    var bare = t.split(/\s+/)[0];
+    var bare = normalizeVpa(t.split(/\s+/)[0]);
     if (VPA_RE.test(bare)) return { vpa: bare, name: '', amount: '', note: '' };
     return null;
   }
@@ -589,6 +752,10 @@
       after: function () {
         $('#vpaInput').value = pay.vpa;
         $('#vpaResult').innerHTML = '';
+        // never carry a previous amount into a fresh scan
+        $('#vpaAmount').value = '';
+        $('#vpaRemark').value = '';
+        clearError($('#vpaAmount'));
         if (pay.amount) {
           var n = parseFloat(pay.amount);
           if (!isNaN(n) && n > 0) $('#vpaAmount').value = String(n);
@@ -597,6 +764,7 @@
           var r = pay.note.replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
           if (r) $('#vpaRemark').value = r;
         }
+        refreshVpaHead(pay.name);
         if (pay.name) toast(pay.name + ' · UPI ID copied');
         else toast('UPI ID copied');
       }
@@ -616,7 +784,6 @@
       }).catch(function () {});
       return;
     }
-    // jsQR fallback
     var w = Math.min(video.videoWidth, 720);
     var h = Math.round(video.videoHeight * (w / video.videoWidth));
     canvas.width = w; canvas.height = h;
@@ -659,9 +826,7 @@
           if (fmts.indexOf('qr_code') > -1) detector = new window.BarcodeDetector({ formats: ['qr_code'] });
           beginLoop();
         }).catch(beginLoop);
-      } else {
-        beginLoop();
-      }
+      } else beginLoop();
     }).catch(function (err) {
       var name = (err && err.name) || '';
       if (name === 'NotAllowedError' || name === 'SecurityError') {
@@ -717,7 +882,6 @@
     else if (current === 'scan' && !stream) startCamera();
   });
 
-  // start camera when the scan screen is entered
   var origShow = show;
   show = function (name) {
     origShow(name);
@@ -750,6 +914,8 @@
     vpaCode: vpaCode,
     mobileCode: mobileCode,
     cleanRemark: cleanRemark,
+    normalizeVpa: normalizeVpa,
+    normalizeMobile: normalizeMobile,
     handleScan: handleScan,
     dial: dial
   };
