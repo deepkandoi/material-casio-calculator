@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="apple-touch-icon" href="icons/icon-192.png" />
 <link rel="icon" href="icons/icon-192.png" />
-<link rel="stylesheet" href="app.css?v=5" />
+<link rel="stylesheet" href="app.css?v=6" />
 </head>
 <body>
 
@@ -68,6 +68,7 @@
       </div>
     </div>
 
+    <div class="section-label">Quick pay</div>
     <div class="grid">
       <button class="tile" data-go="vpa">
         <span class="tile-ic tint-green"><svg class="ic"><use href="#i-send"/></svg></span>
@@ -107,16 +108,30 @@
   <!-- ============ SCANNER ============ -->
   <section class="screen screen-flush" data-screen="scan" hidden>
     <div class="scan-wrap">
-      <video id="scanVideo" playsinline muted></video>
-      <div class="scan-frame"><span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span></div>
-      <div class="scan-top">
-        <button class="btn-round dark" data-back aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button>
-        <span class="scan-label" id="scanLabel">Point at a UPI QR code</span>
-        <button class="btn-round dark" id="torchBtn" aria-label="Torch" hidden><svg class="ic"><use href="#i-flash"/></svg></button>
-      </div>
-      <div class="scan-bottom">
-        <p class="scan-hint" id="scanHint">Works fully offline. Nothing leaves your phone.</p>
-        <button class="btn-ghost-wide" id="manualBtn"><svg class="ic"><use href="#i-send"/></svg>Enter UPI ID instead</button>
+      <video id="scanVideo" playsinline muted autoplay></video>
+
+      <div class="scan-overlay">
+        <header class="scan-head">
+          <button class="btn-round dark" data-back aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+          <span class="scan-title">Scan UPI QR</span>
+          <button class="btn-round dark" id="torchBtn" aria-label="Torch" hidden><svg class="ic"><use href="#i-flash"/></svg></button>
+        </header>
+
+        <div class="scan-center">
+          <div class="scan-stack">
+            <div class="scan-frame" aria-hidden="true">
+              <span class="corner tl"></span><span class="corner tr"></span>
+              <span class="corner bl"></span><span class="corner br"></span>
+              <span class="scan-beam"></span>
+            </div>
+            <p class="scan-label" id="scanLabel">Point at a UPI QR code</p>
+            <p class="scan-hint" id="scanHint">Works fully offline · nothing leaves your phone</p>
+          </div>
+        </div>
+
+        <footer class="scan-foot">
+          <button class="btn-ghost-wide" id="manualBtn"><svg class="ic"><use href="#i-send"/></svg>Enter UPI ID instead</button>
+        </footer>
       </div>
     </div>
   </section>
@@ -471,7 +486,6 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="vendor/jsqr.js?v=1"></script>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

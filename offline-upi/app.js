@@ -3,8 +3,8 @@
   'use strict';
 
   /* ---------- build stamp ---------- */
-  var VERSION = '1.2.0';
-  var BUILT_AT = '02 Dec 2026, 13:15 IST';
+  var VERSION = '1.3.0';
+  var BUILT_AT = '02 Dec 2026, 13:35 IST';
   var STAMP = 'v' + VERSION + ' · built ' + BUILT_AT;
 
   /* ---------- tiny helpers ---------- */
@@ -146,14 +146,19 @@
   function vpaCode(vpa, amount) { return ussd(['99', '1', '3', vpa, amount, '1']); }
   function mobileCode(mob, amount) { return ussd(['99', '1', '1', mob, amount, '1']); }
 
+  // Only "#" may be escaped in a tel: URI. encodeURIComponent would also escape "@"
+  // (kirana.store%40okaxis), which the operator menu rejects as an invalid UPI ID.
+  function telHref(code) { return 'tel:' + String(code).replace(/#/g, '%23'); }
+
   function dial(code) {
     haptic(18);
+    var href = telHref(code);
     if (!IS_MOBILE) {
       copyWithToast(code, 'Open this on your phone to dial — code copied');
       return;
     }
     try {
-      window.location.href = 'tel:' + encodeURIComponent(code);
+      window.location.href = href;
     } catch (e) {
       copyWithToast(code, 'Could not open dialer — code copied');
     }
@@ -712,6 +717,50 @@
   var canvas = document.createElement('canvas');
   var ctx = canvas.getContext('2d', { willReadFrequently: true });
   var torchOn = false;
+  var DECODE_MAX = 440;          // px fed to the decoder: smaller = faster, still plenty for a QR
+  var FRAME_GAP = 120;           // ~8 decodes per second, not 60
+  var jsqrPromise = null;
+  var frameNo = 0;
+
+  // The decoder is a 256 KB script. Modern Android Chrome has a native
+  // BarcodeDetector, so most users never download it at all.
+  function ensureJsQR() {
+    if (window.jsQR) return Promise.resolve(true);
+    if (jsqrPromise) return jsqrPromise;
+    jsqrPromise = new Promise(function (resolve) {
+      var s = document.createElement('script');
+      s.src = 'vendor/jsqr.js?v=1';
+      s.async = true;
+      s.onload = function () { resolve(!!window.jsQR); };
+      s.onerror = function () { jsqrPromise = null; resolve(false); };
+      document.head.appendChild(s);
+    });
+    return jsqrPromise;
+  }
+
+  // Decode the centre square (the area the frame covers) — cheaper and sharper.
+  // Every third frame reads the whole sensor, so a QR held large or off-centre still lands.
+  function grabFrame(full) {
+    var vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return null;
+    var w, h, sx, sy, sw, sh;
+    if (full) {
+      w = Math.min(vw, DECODE_MAX);
+      h = Math.round(vh * (w / vw));
+      sx = 0; sy = 0; sw = vw; sh = vh;
+    } else {
+      var crop = Math.round(Math.min(vw, vh) * 0.8);
+      sx = Math.round((vw - crop) / 2);
+      sy = Math.round((vh - crop) / 2);
+      sw = crop; sh = crop;
+      w = Math.min(crop, DECODE_MAX);
+      h = w;
+    }
+    canvas.width = w;
+    canvas.height = h;
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+    try { return ctx.getImageData(0, 0, w, h); } catch (e) { return null; }
+  }
 
   function parseUpi(text) {
     var t = String(text || '').trim();
@@ -766,24 +815,25 @@
   function tick(ts) {
     if (!scanning) return;
     rafId = requestAnimationFrame(tick);
-    if (ts - lastScan < 90) return;
+    if (ts - lastScan < FRAME_GAP) return;
     lastScan = ts;
     if (!video.videoWidth) return;
 
     if (detector) {
       detector.detect(video).then(function (codes) {
-        if (codes && codes.length) handleScan(codes[0].rawValue);
+        if (codes && codes.length && scanning) handleScan(codes[0].rawValue);
       }).catch(function () {});
       return;
     }
-    var w = Math.min(video.videoWidth, 720);
-    var h = Math.round(video.videoHeight * (w / video.videoWidth));
-    canvas.width = w; canvas.height = h;
-    ctx.drawImage(video, 0, 0, w, h);
-    var img;
-    try { img = ctx.getImageData(0, 0, w, h); } catch (e) { return; }
-    var res = window.jsQR ? window.jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' }) : null;
-    if (res && res.data) handleScan(res.data);
+    if (!window.jsQR) return;
+    frameNo++;
+    var img = grabFrame(frameNo % 3 === 0);
+    if (!img) return;
+    var res = null;
+    try {
+      res = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+    } catch (e) { return; }
+    if (res && res.data && scanning) handleScan(res.data);
   }
 
   function setScanMsg(label, hint) {
@@ -792,6 +842,7 @@
   }
 
   function startCamera() {
+    if (stream) return;                       // already live — never open a second stream
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setScanMsg('Camera not available', 'This browser cannot open the camera. Enter the UPI ID instead.');
       return;
@@ -804,7 +855,8 @@
       stream = s;
       video.srcObject = s;
       video.setAttribute('playsinline', '');
-      return video.play();
+      video.muted = true;
+      return video.play().catch(function () {});
     }).then(function () {
       setScanMsg('Point at a UPI QR code', 'Works fully offline. Nothing leaves your phone.');
       var track = stream.getVideoTracks()[0];
@@ -816,9 +868,15 @@
       if ('BarcodeDetector' in window && window.BarcodeDetector.getSupportedFormats) {
         window.BarcodeDetector.getSupportedFormats().then(function (fmts) {
           if (fmts.indexOf('qr_code') > -1) detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+          if (detector) beginLoop();
+          else ensureJsQR().then(beginLoop);
+        }).catch(function () { ensureJsQR().then(beginLoop); });
+      } else {
+        ensureJsQR().then(function (ok) {
+          if (!ok) { setScanMsg('Scanner unavailable', 'Could not load the QR decoder. Enter the UPI ID instead.'); return; }
           beginLoop();
-        }).catch(beginLoop);
-      } else beginLoop();
+        });
+      }
     }).catch(function (err) {
       var name = (err && err.name) || '';
       if (name === 'NotAllowedError' || name === 'SecurityError') {
@@ -905,6 +963,7 @@
     parseUpi: parseUpi,
     vpaCode: vpaCode,
     mobileCode: mobileCode,
+    telHref: telHref,
     normalizeVpa: normalizeVpa,
     normalizeMobile: normalizeMobile,
     handleScan: handleScan,
