@@ -3,8 +3,8 @@
   'use strict';
 
   /* ---------- build stamp ---------- */
-  var VERSION = '1.0.1';
-  var BUILT_AT = '02 Dec 2026, 11:32 IST';
+  var VERSION = '1.0.2';
+  var BUILT_AT = '02 Dec 2026, 12:05 IST';
   var STAMP = 'v' + VERSION + ' · built ' + BUILT_AT;
 
   /* ---------- tiny helpers ---------- */
@@ -172,12 +172,17 @@
     window.scrollTo(0, 0);
   }
 
+  function urlFor(name) {
+    // home keeps the bare path so the address bar stays short
+    return name === 'home' ? location.pathname + location.search : '#' + name;
+  }
+
   function go(name, opts) {
     opts = opts || {};
     if (opts.replace) {
-      history.replaceState({ screen: name }, '', '#' + name);
+      history.replaceState({ screen: name }, '', urlFor(name));
     } else {
-      history.pushState({ screen: name }, '', '#' + name);
+      history.pushState({ screen: name }, '', urlFor(name));
     }
     show(name);
     if (typeof opts.after === 'function') opts.after();
@@ -730,8 +735,9 @@
     renderSaved();
     renderRecent();
     var initial = (location.hash || '#home').slice(1);
-    history.replaceState({ screen: SCREENS.indexOf(initial) > -1 ? initial : 'home' }, '', '#' + (SCREENS.indexOf(initial) > -1 ? initial : 'home'));
-    show(SCREENS.indexOf(initial) > -1 ? initial : 'home');
+    if (SCREENS.indexOf(initial) === -1) initial = 'home';
+    history.replaceState({ screen: initial }, '', urlFor(initial));
+    show(initial);
     if (IS_IOS) showInstallUI();
   }
 

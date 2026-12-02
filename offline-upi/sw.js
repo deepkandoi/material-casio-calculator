@@ -1,10 +1,10 @@
 /* Offline UPI service worker — cache-first, works with no network */
-var CACHE = 'offline-upi-v1.0.1';
+var CACHE = 'offline-upi-v1.0.2';
 var ASSETS = [
   './',
   './index.html',
-  './app.css?v=2',
-  './app.js?v=2',
+  './app.css?v=3',
+  './app.js?v=3',
   './vendor/jsqr.js?v=1',
   './manifest.webmanifest',
   './icons/icon-192.png',
