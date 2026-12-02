@@ -3,8 +3,8 @@
   'use strict';
 
   /* ---------- build stamp ---------- */
-  var VERSION = '1.1.0';
-  var BUILT_AT = '02 Dec 2026, 12:40 IST';
+  var VERSION = '1.2.0';
+  var BUILT_AT = '02 Dec 2026, 13:15 IST';
   var STAMP = 'v' + VERSION + ' · built ' + BUILT_AT;
 
   /* ---------- tiny helpers ---------- */
@@ -117,6 +117,8 @@
     return s
       .replace(/[\s\u200b-\u200d\ufeff]/g, '')
       .replace(/^upi:\/\//i, '')
+      .replace(/[\u2018\u2019\u201c\u201d'"]/g, '')   // smart quotes from copy-paste
+      .replace(/[#,;:]+$/, '')                 // trailing # , ; : from links or notes
       .toLowerCase();
   }
   // Numbers arrive as +91 98765 43210, 098765 43210, or with dashes.
@@ -133,19 +135,16 @@
       .slice(0, 32);
   }
 
-  var VPA_RE = /^[a-z0-9][a-z0-9._\-]{0,63}@[a-z][a-z0-9.\-]{1,63}$/;
+  var VPA_RE = /^[a-z0-9][a-z0-9._\-]{0,63}@[a-z][a-z0-9.\-_]{1,63}$/;
   var MOB_RE = /^[6-9]\d{9}$/;
   var IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
   /* ---------- USSD ---------- */
   function ussd(parts) { return '*' + parts.join('*') + '#'; }
 
-  function cleanRemark(v) {
-    var r = String(v || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
-    return r || '1';
-  }
-  function vpaCode(vpa, amount, remark) { return ussd(['99', '1', '3', vpa, amount, cleanRemark(remark)]); }
-  function mobileCode(mob, amount, remark) { return ussd(['99', '1', '1', mob, amount, cleanRemark(remark)]); }
+  // Trailing segment is the NUUP remark field, always sent as "1" = remarks disabled.
+  function vpaCode(vpa, amount) { return ussd(['99', '1', '3', vpa, amount, '1']); }
+  function mobileCode(mob, amount) { return ussd(['99', '1', '1', mob, amount, '1']); }
 
   function dial(code) {
     haptic(18);
@@ -377,7 +376,7 @@
         '<button class="btn-ghost" data-copy="' + esc(opts.code) + '"><svg class="ic"><use href="#i-copy"/></svg><span>Copy</span></button>' +
         '<button class="btn-primary" data-dial="' + esc(opts.code) + '"><svg class="ic"><use href="#i-call"/></svg><span>Dial now</span></button>' +
       '</div>' +
-      '<p class="field-hint" style="margin-top:12px">Your dialer opens with the code filled in — press the call button. Enter your UPI PIN inside the USSD menu. Never share it.</p>' +
+      '<p class="field-hint" style="margin-top:12px">Your dialer opens with the code filled in — press the call button. Enter your UPI PIN inside the USSD menu. Never share it. If the dialer rejects the code, tap Copy and paste it into the Phone app.</p>' +
     '</div>';
   }
 
@@ -443,8 +442,7 @@
     if (!ok) { haptic([12, 60, 12]); return; }
 
     var amount = amountText(amtInput);
-    var remark = $('#vpaRemark').value;
-    var code = vpaCode(vpa, amount, remark);
+    var code = vpaCode(vpa, amount);
     var saved = findSavedVpa(vpa);
     var payeeName = normalizeName(labelOf(saved));
 
@@ -479,7 +477,7 @@
     if (!ok) { haptic([12, 60, 12]); return; }
 
     var amount = amountText(amtInput);
-    var code = mobileCode(mob, amount, $('#mobRemark').value);
+    var code = mobileCode(mob, amount);
     var saved = findSavedMobile(mob);
     var payeeName = normalizeName(labelOf(saved));
 
@@ -517,7 +515,6 @@
     if (pay) {
       $('#vpaInput').value = pay.vpa;
       if (pay.amount) $('#vpaAmount').value = pay.amount;
-      if (pay.note) $('#vpaRemark').value = pay.note.replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
       refreshVpaHead(pay.name);
       toast('UPI details filled');
     }
@@ -754,15 +751,10 @@
         $('#vpaResult').innerHTML = '';
         // never carry a previous amount into a fresh scan
         $('#vpaAmount').value = '';
-        $('#vpaRemark').value = '';
         clearError($('#vpaAmount'));
         if (pay.amount) {
           var n = parseFloat(pay.amount);
           if (!isNaN(n) && n > 0) $('#vpaAmount').value = String(n);
-        }
-        if (pay.note) {
-          var r = pay.note.replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
-          if (r) $('#vpaRemark').value = r;
         }
         refreshVpaHead(pay.name);
         if (pay.name) toast(pay.name + ' · UPI ID copied');
@@ -913,7 +905,6 @@
     parseUpi: parseUpi,
     vpaCode: vpaCode,
     mobileCode: mobileCode,
-    cleanRemark: cleanRemark,
     normalizeVpa: normalizeVpa,
     normalizeMobile: normalizeMobile,
     handleScan: handleScan,

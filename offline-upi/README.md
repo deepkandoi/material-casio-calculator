@@ -16,6 +16,34 @@ For the camera on a phone, the page must be on **https://**. The quickest free w
 GitHub Pages, Netlify Drop, Cloudflare Pages — upload the folder, open the URL, then
 "Add to Home screen" (Android Chrome) or Share → "Add to Home Screen" (iOS Safari).
 
+
+## Deploy on Vercel
+
+This folder is a plain static site — no build step, no dependencies to install.
+
+**Option A — drag and drop (fastest):**
+1. Go to <https://vercel.com/new>
+2. Drag this whole `offline-upi` folder onto the page
+3. Framework preset: **Other**. Build command: empty. Output directory: `.`
+4. Deploy → you get `https://offline-upi-xxxx.vercel.app`
+
+**Option B — import the Git repo (auto-deploys on every push):**
+1. <https://vercel.com/new> → import `deepkandoi/material-casio-calculator`
+2. **Root Directory** → `offline-upi`
+3. Framework preset: **Other**, no build command, output directory `.`
+4. Deploy
+
+**Option C — CLI:**
+```bash
+npm i -g vercel
+cd offline-upi
+vercel --prod
+```
+
+`vercel.json` sets the headers a PWA needs: `sw.js` is never cached (so updates land),
+the manifest is served as `application/manifest+json`, icons and the QR decoder are
+cached for a week, and camera permission is allowed only for this origin.
+
 ## Files
 
 | File | What it is |
@@ -24,6 +52,7 @@ GitHub Pages, Netlify Drop, Cloudflare Pages — upload the folder, open the URL
 | `app.css` | styles, dark theme, 360 px-first mobile layout |
 | `app.js` | routing, USSD code builders, QR parsing, storage, PWA glue |
 | `sw.js` | service worker, precaches everything, cache-first |
+| `vercel.json` | Vercel headers (no-cache SW, manifest MIME, immutable assets) |
 | `manifest.webmanifest` | install metadata + shortcuts |
 | `vendor/jsqr.js` | QR decoder fallback (jsQR 1.4.0, MIT) for browsers without `BarcodeDetector` |
 | `icons/` | 192, 512 and maskable 512 app icons |
