@@ -258,7 +258,7 @@
       <h3 class="card-title">What happens next</h3>
       <ol class="steps">
         <li>Menu asks for <b>IFSC</b> — paste it.</li>
-        <li>Then <b>account number</b>, then <b>amount</b>, then a remark.</li>
+        <li>Then <b>account number</b>, then <b>amount</b>.</li>
         <li>Enter your <b>UPI PIN</b> to confirm.</li>
       </ol>
     </div>
@@ -403,8 +403,8 @@
     <div class="card">
       <h3 class="card-title">All codes</h3>
       <div class="code-list">
-        <div class="code-row"><span>Send to UPI ID</span><code>*99*1*3*VPA*AMT*REMARK#</code></div>
-        <div class="code-row"><span>Send to mobile</span><code>*99*1*1*MOB*AMT*REMARK#</code></div>
+        <div class="code-row"><span>Send to UPI ID</span><code>*99*1*3*VPA*AMT*1#</code></div>
+        <div class="code-row"><span>Send to mobile</span><code>*99*1*1*MOB*AMT*1#</code></div>
         <div class="code-row"><span>Send to account</span><code>*99*1*5#</code></div>
         <div class="code-row"><span>Check balance</span><code>*99*3#</code></div>
         <div class="code-row"><span>Change linked account</span><code>*99*4*1#</code></div>
@@ -412,6 +412,7 @@
         <div class="code-row"><span>Last transactions</span><code>*99*6*1#</code></div>
         <div class="code-row"><span>Change language</span><code>*99*4*2*LANG#</code></div>
       </div>
+      <p class="field-hint" style="margin-top:14px">The last field is the remark. This app always sends <b>1</b>, which turns remarks off — a stray word there is the usual reason a hand-typed code gets rejected.</p>
     </div>
 
     <div class="card">
